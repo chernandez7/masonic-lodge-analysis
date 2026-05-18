@@ -1,0 +1,43 @@
+{
+  "name": "lodge-meeting-analyzer",
+  "version": "1.0.0",
+  "description": "Geographic analysis tool for Masonic lodge scheduling - analyzes meeting conflicts with distance-weighted scoring to optimize inter-lodge visitation",
+  "type": "module",
+  "keywords": [
+    "masonic",
+    "lodge",
+    "scheduling",
+    "conflict-analysis",
+    "geographic-analysis",
+    "meeting-planner",
+    "fraternal"
+  ],
+  "scripts": {
+    "parse": "tsx ./parseLodges.ts",
+    "analyze": "tsx ./analyzeMeetings.ts",
+    "check:missing": "tsx ./checkMissing.ts",
+    "build": "tsc",
+    "type-check": "tsc --noEmit",
+    "test": "jest",
+    "test:watch": "jest --watch",
+    "test:coverage": "jest --coverage"
+  },
+  "devDependencies": {
+    "@types/jest": "^30.0.0",
+    "@types/node": "^22.0.0",
+    "jest": "^30.4.2",
+    "ts-jest": "^29.4.9",
+    "tsx": "^4.7.0",
+    "typescript": "^5.4.0"
+  },
+  "author": "Christopher Hernandez",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/chernandez7/lodge-meeting-analyzer.git"
+  },
+  "homepage": "https://github.com/chernandez7/lodge-meeting-analyzer#readme",
+  "bugs": {
+    "url": "https://github.com/chernandez7/lodge-meeting-analyzer/issues"
+  }
+}
