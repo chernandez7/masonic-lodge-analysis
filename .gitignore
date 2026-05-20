@@ -16,3 +16,4 @@ lodges.ts
 !package-lock.json
 !tsconfig.json
 !jest.config.cjs
+lodges-final.json

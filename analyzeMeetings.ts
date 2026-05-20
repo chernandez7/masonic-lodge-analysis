@@ -15,37 +15,54 @@ interface Coordinates {
 
 interface Address {
   street: string;
-  street2: string;
   city: string;
   state: string;
   zip: string;
 }
 
-interface Lodge {
-  lodgeId: number;
-  name: string;
-  phone: string | null;
-  meetingTimes: string;
+interface Contact {
+  phone: string;
+  email: string;
+  website: string;
+  logo: string;
 }
 
-interface LocationData {
-  locationId: number;
-  coordinates: Coordinates;
+interface Meeting {
+  recurrence: string; // RRULE format
+  time: string; // HH:MM format
+  notes: string;
+}
+
+interface Metadata {
+  source: string;
+  lastVerified: string;
+}
+
+interface Lodge {
+  id: string;
+  name: string;
+  number: string;
+  organization: string;
+  state: string;
+  grandLodge: string;
   address: Address;
-  lodges: Lodge[];
+  location: Coordinates;
+  contact: Contact;
+  meetings: Meeting[];
+  metadata: Metadata;
+  bookedDates?: string[]; // e.g., ["1st Monday", "2nd Tuesday", "3rd Saturday"]
 }
 
 interface ParsedMeetingTime {
   weekOfMonth: number; // 1-5 (5 represents "Last")
   dayOfWeek: string; // Monday, Tuesday, etc.
-  time: string; // e.g., "7:30 PM"
+  time: string; // e.g., "7:30 PM" or "19:00"
   exceptMonths: string[]; // e.g., ["July", "August"]
-  raw: string; // Original string
+  raw: string; // Original string or RRULE
 }
 
 interface LodgeWithDistance {
   lodge: Lodge;
-  location: LocationData;
   distance: number; // miles
   parsedMeeting: ParsedMeetingTime | null;
 }
@@ -101,49 +118,66 @@ const MONTHS = [
   "December",
 ];
 
-function parseMeetingTime(meetingTimeStr: string): ParsedMeetingTime | null {
-  if (!meetingTimeStr) return null;
+// ============================================================================
+// RRULE Parser
+// ============================================================================
+
+function parseRRULE(rrule: string, timeStr: string): ParsedMeetingTime | null {
+  if (!rrule) return null;
 
   const result: ParsedMeetingTime = {
     weekOfMonth: 0,
     dayOfWeek: "",
-    time: "",
+    time: convertTimeTo12Hour(timeStr),
     exceptMonths: [],
-    raw: meetingTimeStr,
+    raw: rrule,
   };
 
-  // Extract week of month (1st, 2nd, 3rd, 4th, 5th, Last)
-  const weekMatch = meetingTimeStr.match(/\b(1st|2nd|3rd|4th|5th|Last)\b/i);
-  if (weekMatch) {
-    const weekStr = weekMatch[1].toLowerCase();
-    if (weekStr === "last" || weekStr === "5th") {
-      result.weekOfMonth = 5; // Normalize Last and 5th to 5
-    } else {
-      result.weekOfMonth = parseInt(weekStr[0]);
-    }
+  // Parse BYDAY parameter: e.g., "1WE", "2MO", "5TH"
+  const byDayMatch = rrule.match(/BYDAY=(\d)?([A-Z]{2})/);
+  if (byDayMatch) {
+    const weekNum = byDayMatch[1] ? parseInt(byDayMatch[1]) : undefined;
+    const dayCode = byDayMatch[2];
+
+    // Set week of month (default to 1 if not specified)
+    result.weekOfMonth = weekNum || 1;
+
+    // Convert day code to day name
+    const dayMap: { [key: string]: string } = {
+      MO: "Monday",
+      TU: "Tuesday",
+      WE: "Wednesday",
+      TH: "Thursday",
+      FR: "Friday",
+      SA: "Saturday",
+      SU: "Sunday",
+    };
+
+    result.dayOfWeek = dayMap[dayCode] || "";
   }
 
-  // Extract day of week
-  for (const day of DAYS_OF_WEEK) {
-    if (meetingTimeStr.includes(day)) {
-      result.dayOfWeek = day;
-      break;
-    }
-  }
+  // Parse BYMONTH for exception months (e.g., "BYMONTH=1,2,3,4,5,6,9,10,11,12" means July/August excluded)
+  const byMonthMatch = rrule.match(/BYMONTH=([\d,]+)/);
+  if (byMonthMatch) {
+    const includedMonths = byMonthMatch[1].split(",").map((m) => parseInt(m));
+    const monthNames = [
+      "January",
+      "February",
+      "March",
+      "April",
+      "May",
+      "June",
+      "July",
+      "August",
+      "September",
+      "October",
+      "November",
+      "December",
+    ];
 
-  // Extract time (e.g., "7:30 PM", "7:00 PM")
-  const timeMatch = meetingTimeStr.match(/\d{1,2}:\d{2}\s*[AP]M/i);
-  if (timeMatch) {
-    result.time = timeMatch[0];
-  }
-
-  // Extract exception months
-  const exceptMatch = meetingTimeStr.match(/except\s+([^,@]+)/i);
-  if (exceptMatch) {
-    const exceptStr = exceptMatch[1];
-    for (const month of MONTHS) {
-      if (exceptStr.includes(month)) {
-        result.exceptMonths.push(month);
+    for (let i = 1; i <= 12; i++) {
+      if (!includedMonths.includes(i)) {
+        result.exceptMonths.push(monthNames[i - 1]);
       }
     }
   }
@@ -154,6 +188,38 @@ function parseMeetingTime(meetingTimeStr: string): ParsedMeetingTime | null {
   }
 
   return result;
+}
+
+function convertTimeTo12Hour(timeStr: string): string {
+  if (!timeStr) return "";
+
+  // Already in 12-hour format
+  if (/\s*[AP]M/i.test(timeStr)) {
+    return timeStr;
+  }
+
+  // Convert from 24-hour format (HH:MM)
+  const match = timeStr.match(/(\d{1,2}):(\d{2})/);
+  if (!match) return timeStr;
+
+  const hours = parseInt(match[1]);
+  const minutes = match[2];
+
+  if (hours === 0) {
+    return `12:${minutes} AM`;
+  } else if (hours < 12) {
+    return `${hours}:${minutes} AM`;
+  } else if (hours === 12) {
+    return `12:${minutes} PM`;
+  } else {
+    return `${hours - 12}:${minutes} PM`;
+  }
+}
+
+function parseMeetingTime(meeting: Meeting): ParsedMeetingTime | null {
+  if (!meeting || !meeting.recurrence) return null;
+
+  return parseRRULE(meeting.recurrence, meeting.time);
 }
 
 // ============================================================================
@@ -187,47 +253,41 @@ function calculateDistance(coord1: Coordinates, coord2: Coordinates): number {
 // Lodge Filtering and Analysis
 // ============================================================================
 
-function findTargetLodge(
-  locations: LocationData[],
-  targetName: string,
-): { lodge: Lodge; location: LocationData } | null {
-  for (const location of locations) {
-    for (const lodge of location.lodges) {
-      if (lodge.name.toLowerCase().includes(targetName.toLowerCase())) {
-        return { lodge, location };
-      }
+function findTargetLodge(lodges: Lodge[], targetName: string): Lodge | null {
+  for (const lodge of lodges) {
+    if (lodge.name.toLowerCase().includes(targetName.toLowerCase())) {
+      return lodge;
     }
   }
   return null;
 }
 
 function getLodgesWithinRadius(
-  locations: LocationData[],
+  lodges: Lodge[],
   centerCoord: Coordinates,
   radiusMiles: number,
-  excludeLodgeId?: number,
+  excludeLodgeId?: string,
 ): LodgeWithDistance[] {
   const result: LodgeWithDistance[] = [];
 
-  for (const location of locations) {
-    const distance = calculateDistance(centerCoord, location.coordinates);
+  for (const lodge of lodges) {
+    const distance = calculateDistance(centerCoord, lodge.location);
 
     if (distance <= radiusMiles) {
-      for (const lodge of location.lodges) {
-        // Skip the target lodge itself
-        if (excludeLodgeId && lodge.lodgeId === excludeLodgeId) {
-          continue;
-        }
-
-        const parsedMeeting = parseMeetingTime(lodge.meetingTimes);
-
-        result.push({
-          lodge,
-          location,
-          distance,
-          parsedMeeting,
-        });
+      // Skip the target lodge itself
+      if (excludeLodgeId && lodge.id === excludeLodgeId) {
+        continue;
       }
+
+      // Use the first meeting time for analysis
+      const parsedMeeting =
+        lodge.meetings.length > 0 ? parseMeetingTime(lodge.meetings[0]) : null;
+
+      result.push({
+        lodge,
+        distance,
+        parsedMeeting,
+      });
     }
   }
 
@@ -350,21 +410,16 @@ function getDaySuffix(day: number): string {
 // Analysis Engine
 // ============================================================================
 
-function runFullAnalysis(
-  locations: LocationData[],
-  config: Config,
-): ConflictAnalysis[] {
+function runFullAnalysis(lodges: Lodge[], config: Config): ConflictAnalysis[] {
   // Find target lodge
-  const target = findTargetLodge(locations, config.targetLodgeName);
+  const target = findTargetLodge(lodges, config.targetLodgeName);
   if (!target) {
     throw new Error(`Lodge "${config.targetLodgeName}" not found`);
   }
 
-  console.log(`\nTarget Lodge: ${target.lodge.name}`);
-  console.log(
-    `Location: ${target.location.address.city}, ${target.location.address.state}`,
-  );
-  console.log(`Current Meeting: ${target.lodge.meetingTimes}`);
+  console.log(`\nTarget Lodge: ${target.name}`);
+  console.log(`Location: ${target.address.city}, ${target.address.state}`);
+  console.log(`Current Meeting: ${target.meetings[0]?.notes || "N/A"}`);
   if (config.radiusMiles < 10000) {
     console.log(`Search Radius: ${config.radiusMiles} miles`);
   } else {
@@ -377,10 +432,10 @@ function runFullAnalysis(
 
   // Get all lodges within radius
   const lodgesInRadius = getLodgesWithinRadius(
-    locations,
-    target.location.coordinates,
+    lodges,
+    target.location,
     config.radiusMiles,
-    target.lodge.lodgeId,
+    target.id,
   );
 
   console.log(
@@ -411,6 +466,18 @@ function runFullAnalysis(
     }
     return b.nearestConflict - a.nearestConflict; // Farther is better
   });
+
+  // Filter out booked dates for this specific lodge
+  if (target.bookedDates && target.bookedDates.length > 0) {
+    const weekNames = ["", "1st", "2nd", "3rd", "4th", "Last"];
+    const bookedSet = new Set(target.bookedDates.map((d) => d.toLowerCase()));
+
+    return analyses.filter((analysis) => {
+      const dayString =
+        `${weekNames[analysis.weekOfMonth]} ${analysis.dayOfWeek}`.toLowerCase();
+      return !bookedSet.has(dayString);
+    });
+  }
 
   return analyses;
 }
@@ -529,7 +596,7 @@ function printVisualizationsToConsole(
 
 function generateHtmlReport(
   analyses: ConflictAnalysis[],
-  targetLodge: { lodge: Lodge; location: LocationData },
+  targetLodge: Lodge,
   config: Config,
   lodgesInRadius: LodgeWithDistance[],
 ): string {
@@ -559,7 +626,7 @@ function generateHtmlReport(
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Lodge Meeting Conflict Analysis - ${targetLodge.lodge.name}</title>
+  <title>Lodge Meeting Conflict Analysis - ${targetLodge.name}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;700;900&family=Source+Sans+Pro:wght@300;400;600;700&display=swap" rel="stylesheet">
@@ -1068,15 +1135,15 @@ function generateHtmlReport(
       <h3>Target Lodge Information</h3>
       <div class="info-row">
         <span class="info-label">Lodge Name:</span>
-        <span>${targetLodge.lodge.name}</span>
+        <span>${targetLodge.name}</span>
       </div>
       <div class="info-row">
         <span class="info-label">Location:</span>
-        <span>${targetLodge.location.address.city}, ${targetLodge.location.address.state}</span>
+        <span>${targetLodge.address.city}, ${targetLodge.address.state}</span>
       </div>
       <div class="info-row">
         <span class="info-label">Current Meeting:</span>
-        <span>${targetLodge.lodge.meetingTimes}</span>
+        <span>${targetLodge.meetings[0]?.notes || "N/A"}</span>
       </div>
       <div class="info-row">
         <span class="info-label">Search Scope:</span>
@@ -1087,12 +1154,11 @@ function generateHtmlReport(
         <span>${lodgesInRadius.length} lodges</span>
       </div>
       ${
-        targetLodge.location?.coordinates?.lat &&
-        targetLodge.location?.coordinates?.lng
+        targetLodge.location?.lat && targetLodge.location?.lng
           ? `
       <div class="info-row">
         <span class="info-label">Coordinates:</span>
-        <span>${targetLodge.location.coordinates.lat.toFixed(5)}, ${targetLodge.location.coordinates.lng.toFixed(5)}</span>
+        <span>${targetLodge.location.lat.toFixed(5)}, ${targetLodge.location.lng.toFixed(5)}</span>
       </div>
       `
           : ""
@@ -1101,7 +1167,9 @@ function generateHtmlReport(
 
     ${(() => {
       // Find current meeting day analysis
-      const meetingParsed = parseMeetingTime(targetLodge.lodge.meetingTimes);
+      if (!targetLodge.meetings || targetLodge.meetings.length === 0) return "";
+
+      const meetingParsed = parseMeetingTime(targetLodge.meetings[0]);
       if (!meetingParsed) return "";
 
       const currentAnalysis = analyses.find(
@@ -1167,11 +1235,11 @@ function generateHtmlReport(
                   '; border-radius: 4px;"><strong>' +
                   c.lodge.name +
                   "</strong> - " +
-                  c.location.address.city +
+                  c.lodge.address.city +
                   ", " +
-                  c.location.address.state +
+                  c.lodge.address.state +
                   '<br><span style="color: #666; font-size: 0.9em;">' +
-                  c.lodge.meetingTimes +
+                  c.lodge.meetings[0]?.notes +
                   " • Distance: " +
                   Math.round(c.distance) +
                   " miles • Proximity Weight: " +
@@ -1307,7 +1375,7 @@ function generateHtmlReport(
     <div class="map-section">
       <h2>Interactive Lodge Location Map</h2>
       <div class="map-legend">
-        <div class="legend-item"><span class="legend-marker target"></span> Target Lodge (${targetLodge.lodge.name})</div>
+        <div class="legend-item"><span class="legend-marker target"></span> Target Lodge (${targetLodge.name})</div>
         <div class="legend-item"><span class="legend-marker no-conflict"></span> No Conflict with Best Option (${formatDayOption(analyses[0])})</div>
         <div class="legend-item"><span class="legend-marker conflict"></span> Conflicts with Best Option</div>
       </div>
@@ -1456,9 +1524,9 @@ function generateHtmlReport(
     });
 
     // Target lodge coordinates
-    const targetLat = ${targetLodge.location.coordinates.lat};
-    const targetLon = ${targetLodge.location.coordinates.lng};
-    const targetLodgeId = ${targetLodge.lodge.lodgeId};
+    const targetLat = ${targetLodge.location.lat};
+    const targetLon = ${targetLodge.location.lng};
+    const targetLodgeId = "${targetLodge.id}";
 
     // Initialize Map
     const map = L.map('map');
@@ -1471,22 +1539,20 @@ function generateHtmlReport(
 
     // Get conflicting lodges for the best option
     const bestOption = ${JSON.stringify(analyses[0])};
-    const conflictingLodgeIds = new Set(bestOption.conflictingLodges.map(l => l.lodge.lodgeId));
+    const conflictingLodgeIds = new Set(bestOption.conflictingLodges.map(l => l.lodge.id));
 
     // All lodges data
     const allLodges = ${JSON.stringify(
       lodgesInRadius
-        .filter(
-          (l) => l.location?.coordinates?.lat && l.location?.coordinates?.lng,
-        )
+        .filter((l) => l.lodge?.location?.lat && l.lodge?.location?.lng)
         .map((l) => ({
           name: l.lodge.name,
-          lodgeId: l.lodge.lodgeId,
-          city: l.location.address.city,
-          state: l.location.address.state,
-          meetingTimes: l.lodge.meetingTimes,
-          lat: l.location.coordinates.lat,
-          lon: l.location.coordinates.lng,
+          id: l.lodge.id,
+          city: l.lodge.address.city,
+          state: l.lodge.address.state,
+          notes: l.lodge.meetings[0]?.notes,
+          lat: l.lodge.location.lat,
+          lon: l.lodge.location.lng,
           distance: l.distance,
         })),
     )};
@@ -1534,14 +1600,14 @@ function generateHtmlReport(
     });
 
     L.marker([targetLat, targetLon], { icon: targetIcon })
-      .bindPopup('<b>${targetLodge.lodge.name.replace(/'/g, "\\'")}</b><br>${targetLodge.location.address.city}, ${targetLodge.location.address.state}<br>${targetLodge.lodge.meetingTimes.replace(/'/g, "\\'")}<br><i>Target Lodge</i>')
+      .bindPopup('<b>${targetLodge.name.replace(/'/g, "\\'")}</b><br>${targetLodge.address.city}, ${targetLodge.address.state}<br>${(targetLodge.meetings[0]?.notes || "N/A").replace(/'/g, "\\'")}<br><i>Target Lodge</i>')
       .addTo(map);
 
     // Add markers for all other lodges
     allLodges.forEach(lodge => {
-      if (lodge.lodgeId === targetLodgeId) return; // Skip target lodge
+      if (lodge.id === targetLodgeId) return; // Skip target lodge
 
-      const isConflict = conflictingLodgeIds.has(lodge.lodgeId);
+      const isConflict = conflictingLodgeIds.has(lodge.id);
       const color = isConflict ? '#ffc107' : '#28a745'; // Orange for conflicts, green for no conflict
 
       const icon = L.divIcon({
@@ -1553,7 +1619,7 @@ function generateHtmlReport(
 
       const status = isConflict ? 'Conflicts with best option' : 'No conflict with best option';
       L.marker([lodge.lat, lodge.lon], { icon: icon })
-        .bindPopup(\`<b>\${lodge.name}</b><br>\${lodge.city}, \${lodge.state}<br>\${lodge.meetingTimes}<br><i>\${Math.round(lodge.distance)} mi away</i><br><span style="color: \${isConflict ? '#ff8800' : '#008800'}">\${status}</span>\`)
+        .bindPopup(\`<b>\${lodge.name}</b><br>\${lodge.city}, \${lodge.state}<br>\${lodge.notes}<br><i>\${Math.round(lodge.distance)} mi away</i><br><span style="color: \${isConflict ? '#ff8800' : '#008800'}">\${status}</span>\`)
         .addTo(map);
     });
 
@@ -1642,9 +1708,9 @@ function printConsoleReport(
       console.log("Conflicting Lodges:");
       for (const conflict of best.conflictingLodges) {
         console.log(
-          `  - ${conflict.lodge.name} - ${conflict.location.address.city} (${conflict.distance} mi)`,
+          `  - ${conflict.lodge.name} - ${conflict.lodge.address.city} (${conflict.distance} mi)`,
         );
-        console.log(`    Meets: ${conflict.lodge.meetingTimes}`);
+        console.log(`    Meets: ${conflict.lodge.meetings[0]?.notes || "N/A"}`);
       }
     }
   }
@@ -1725,9 +1791,9 @@ function exportDetailedCsv(analyses: ConflictAnalysis[], outputPath: string) {
           dayOption,
           analysis.conflictCount.toString(),
           conflict.lodge.name,
-          conflict.location.address.city,
+          conflict.lodge.address.city,
           conflict.distance.toString(),
-          conflict.lodge.meetingTimes,
+          conflict.lodge.meetings[0]?.notes || "",
         ]);
       }
     }
@@ -1754,7 +1820,7 @@ function escapeCSV(value: string): string {
 // ============================================================================
 
 interface LodgeSummary {
-  lodgeId: number;
+  lodgeId: string;
   lodgeName: string;
   city: string;
   currentMeeting: string;
@@ -1767,89 +1833,91 @@ interface LodgeSummary {
   totalLodgesInRadius: number;
 }
 
-function runBatchAnalysis(
-  locations: LocationData[],
-  config: Config,
-): LodgeSummary[] {
+function runBatchAnalysis(lodges: Lodge[], config: Config): LodgeSummary[] {
   const summaries: LodgeSummary[] = [];
   let processedCount = 0;
-  let totalLodges = 0;
-
-  // Count total lodges
-  for (const location of locations) {
-    totalLodges += location.lodges.length;
-  }
+  const totalLodges = lodges.length;
 
   console.log(`\nBATCH ANALYSIS: Processing ${totalLodges} lodges...\n`);
 
-  for (const location of locations) {
-    for (const lodge of location.lodges) {
-      processedCount++;
+  for (const lodge of lodges) {
+    processedCount++;
 
-      // Progress indicator
-      if (processedCount % 10 === 0 || processedCount === totalLodges) {
-        process.stdout.write(
-          `\rProgress: ${processedCount}/${totalLodges} (${((processedCount / totalLodges) * 100).toFixed(1)}%)`,
-        );
-      }
-
-      // Skip lodges without meeting info
-      const parsed = parseMeetingTime(lodge.meetingTimes);
-      if (!parsed) {
-        continue;
-      }
-
-      // Get lodges within radius (excluding this lodge)
-      const lodgesInRadius = getLodgesWithinRadius(
-        locations,
-        location.coordinates,
-        config.radiusMiles,
-        lodge.lodgeId,
+    // Progress indicator
+    if (processedCount % 10 === 0 || processedCount === totalLodges) {
+      process.stdout.write(
+        `\rProgress: ${processedCount}/${totalLodges} (${((processedCount / totalLodges) * 100).toFixed(1)}%)`,
       );
+    }
 
-      // Analyze all possible meeting days
-      const analyses: ConflictAnalysis[] = [];
-      const daysToAnalyze = config.excludeWeekends
-        ? DAYS_OF_WEEK.filter((day) => day !== "Saturday" && day !== "Sunday")
-        : DAYS_OF_WEEK;
+    // Skip lodges without meeting info
+    const meeting = lodge.meetings[0];
+    if (!meeting || !meeting.recurrence) {
+      continue;
+    }
 
-      // Only analyze weeks 1-4 (monthly recurring options, exclude 5th/Last week)
-      for (let week = 1; week <= 4; week++) {
-        for (const day of daysToAnalyze) {
-          const analysis = analyzeConflictsForDay(week, day, lodgesInRadius);
-          analyses.push(analysis);
-        }
+    // Get lodges within radius (excluding this lodge)
+    const lodgesInRadius = getLodgesWithinRadius(
+      lodges,
+      lodge.location,
+      config.radiusMiles,
+      lodge.id,
+    );
+
+    // Analyze all possible meeting days
+    let analyses: ConflictAnalysis[] = [];
+    const daysToAnalyze = config.excludeWeekends
+      ? DAYS_OF_WEEK.filter((day) => day !== "Saturday" && day !== "Sunday")
+      : DAYS_OF_WEEK;
+
+    // Only analyze weeks 1-4 (monthly recurring options, exclude 5th/Last week)
+    for (let week = 1; week <= 4; week++) {
+      for (const day of daysToAnalyze) {
+        const analysis = analyzeConflictsForDay(week, day, lodgesInRadius);
+        analyses.push(analysis);
       }
+    }
 
-      // Sort by weighted conflict score (distance-weighted)
-      analyses.sort((a, b) => {
-        if (a.weightedConflictScore !== b.weightedConflictScore) {
-          return a.weightedConflictScore - b.weightedConflictScore;
-        }
-        if (a.conflictCount !== b.conflictCount) {
-          return a.conflictCount - b.conflictCount;
-        }
-        return b.nearestConflict - a.nearestConflict;
-      });
+    // Sort by weighted conflict score (distance-weighted)
+    analyses.sort((a, b) => {
+      if (a.weightedConflictScore !== b.weightedConflictScore) {
+        return a.weightedConflictScore - b.weightedConflictScore;
+      }
+      if (a.conflictCount !== b.conflictCount) {
+        return a.conflictCount - b.conflictCount;
+      }
+      return b.nearestConflict - a.nearestConflict;
+    });
 
-      const best = analyses[0];
-      const secondBest = analyses[1];
-      const thirdBest = analyses[2];
+    // Filter out booked dates for this lodge
+    if (lodge.bookedDates && lodge.bookedDates.length > 0) {
+      const weekNames = ["", "1st", "2nd", "3rd", "4th", "Last"];
+      const bookedSet = new Set(lodge.bookedDates.map((d) => d.toLowerCase()));
 
-      summaries.push({
-        lodgeId: lodge.lodgeId,
-        lodgeName: lodge.name,
-        city: location.address.city,
-        currentMeeting: lodge.meetingTimes,
-        bestOption: formatDayOption(best),
-        bestOptionConflicts: best.conflictCount,
-        secondBestOption: formatDayOption(secondBest),
-        secondBestOptionConflicts: secondBest.conflictCount,
-        thirdBestOption: formatDayOption(thirdBest),
-        thirdBestOptionConflicts: thirdBest.conflictCount,
-        totalLodgesInRadius: lodgesInRadius.length,
+      analyses = analyses.filter((analysis) => {
+        const dayString =
+          `${weekNames[analysis.weekOfMonth]} ${analysis.dayOfWeek}`.toLowerCase();
+        return !bookedSet.has(dayString);
       });
     }
+
+    const best = analyses[0];
+    const secondBest = analyses[1];
+    const thirdBest = analyses[2];
+
+    summaries.push({
+      lodgeId: lodge.id,
+      lodgeName: lodge.name,
+      city: lodge.address.city,
+      currentMeeting: meeting.notes || "N/A",
+      bestOption: formatDayOption(best),
+      bestOptionConflicts: best.conflictCount,
+      secondBestOption: formatDayOption(secondBest),
+      secondBestOptionConflicts: secondBest.conflictCount,
+      thirdBestOption: formatDayOption(thirdBest),
+      thirdBestOptionConflicts: thirdBest.conflictCount,
+      totalLodgesInRadius: lodgesInRadius.length,
+    });
   }
 
   console.log(
@@ -1979,7 +2047,7 @@ async function main() {
     outputHtml: true,
     showVisualizations: true,
     analyzeAllLodges: false,
-    excludeWeekends: false,
+    excludeWeekends: true,
   };
 
   // Parse command line arguments
@@ -2000,6 +2068,8 @@ async function main() {
       config.showVisualizations = false;
     } else if (args[i] === "--all-lodges") {
       config.analyzeAllLodges = true;
+    } else if (args[i] === "--weekends") {
+      config.excludeWeekends = false;
     } else if (args[i] === "--no-weekends") {
       config.excludeWeekends = true;
     } else if (args[i] === "--help") {
@@ -2010,7 +2080,7 @@ Options:
   --lodge <name>    Target lodge name to analyze (required for single lodge analysis)
   --radius <miles>  Search radius in miles (default: all lodges)
   --all-lodges      Analyze ALL lodges and generate batch report
-  --no-weekends     Exclude Saturday and Sunday from analysis
+  --weekends        Include Saturday and Sunday in analysis (excluded by default)
   --no-csv          Skip CSV export
   --no-console      Skip console output
   --no-html         Skip HTML report generation
@@ -2028,12 +2098,12 @@ Examples:
   }
 
   // Load lodge data from root directory
-  const dataPath = resolve(__dirname, "lodges-parsed.json");
-  const locations: LocationData[] = JSON.parse(readFileSync(dataPath, "utf-8"));
+  const dataPath = resolve(__dirname, "lodges-final.json");
+  const lodges: Lodge[] = JSON.parse(readFileSync(dataPath, "utf-8"));
 
   // Check if batch analysis mode
   if (config.analyzeAllLodges) {
-    const summaries = runBatchAnalysis(locations, config);
+    const summaries = runBatchAnalysis(lodges, config);
 
     if (config.outputConsole) {
       printBatchSummary(summaries);
@@ -2063,18 +2133,18 @@ Examples:
     : DAYS_OF_WEEK;
 
   // Run analysis
-  const analyses = runFullAnalysis(locations, config);
+  const analyses = runFullAnalysis(lodges, config);
 
   // Get lodge count for percentage calculations
-  const target = findTargetLodge(locations, config.targetLodgeName);
+  const target = findTargetLodge(lodges, config.targetLodgeName);
   if (!target) {
     throw new Error(`Lodge "${config.targetLodgeName}" not found`);
   }
   const lodgesInRadius = getLodgesWithinRadius(
-    locations,
-    target.location.coordinates,
+    lodges,
+    target.location,
     config.radiusMiles,
-    target.lodge.lodgeId,
+    target.id,
   );
 
   // Output results

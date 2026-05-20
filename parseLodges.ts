@@ -1,5 +1,5 @@
 import { writeFileSync } from "fs";
-import { LODGES } from "./lodges.js";
+// import { LODGES } from "./lodges.js";  // NOTE: Old format - now using lodges-final.json
 
 // Type definitions
 interface RawLodgeLocation {
@@ -44,7 +44,7 @@ interface Stats {
   citiesWithMostLodges: Array<{ city: string; count: number }>;
 }
 
-const lodgesData: RawLodgeLocation[] = LODGES;
+const lodgesData: RawLodgeLocation[] = []; // LODGES; // NOTE: Old format - now using lodges-final.json
 
 // Helper function to decode HTML entities
 export function decodeHTML(html: string): string {
