@@ -17,3 +17,4 @@ lodges.ts
 !tsconfig.json
 !jest.config.cjs
 lodges-final.json
+@eaDir/
